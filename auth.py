@@ -41,7 +41,7 @@ def send_otp(email):
     try:
         email_service.send_code(email, code)
     except Exception as error:
-        return False, f"L'email n'a pas pu être envoyé ({type(error).__name__}). Vérifiez la configuration SMTP."
+        return False, f"L'email n'a pas pu être envoyé ({type(error).__name__}). {getattr(error, 'detail', '')}"
     expiration = datetime.now(timezone.utc) + timedelta(minutes=OTP_MINUTES)
     db.set_otp(email, hash_secret(code), expiration.isoformat())
     return True, "Un code de vérification à 6 chiffres vous a été envoyé."

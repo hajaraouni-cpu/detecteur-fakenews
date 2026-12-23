@@ -34,12 +34,20 @@ def send_code(destinataire, code):
 
 
 def _send(host, port, user, password, message, context):
-    if port == 465:
-        with smtplib.SMTP_SSL(host, port, timeout=20, context=context) as server:
+    step = "connexion"
+    try:
+        if port == 465:
+            server = smtplib.SMTP_SSL(host, port, timeout=20, context=context)
+        else:
+            server = smtplib.SMTP(host, port, timeout=20)
+        with server:
+            if port != 465:
+                step = "chiffrement"
+                server.starttls(context=context)
+            step = "identification"
             server.login(user, password)
+            step = "envoi"
             server.send_message(message)
-    else:
-        with smtplib.SMTP(host, port, timeout=20) as server:
-            server.starttls(context=context)
-            server.login(user, password)
-            server.send_message(message)
+    except Exception as error:
+        error.detail = f"port {port}, étape {step} : {str(error)[:150]}"
+        raise
