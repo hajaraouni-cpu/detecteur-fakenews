@@ -20,7 +20,26 @@ def send_code(destinataire, code):
     message["To"] = destinataire
     message.set_content(f"Votre code de vérification est : {code}\n\nIl expire dans 10 minutes.")
 
-    with smtplib.SMTP(host, port, timeout=20) as server:
-        server.starttls(context=ssl.create_default_context())
-        server.login(user, password)
-        server.send_message(message)
+    context = ssl.create_default_context()
+    ports = [port, 465 if port != 465 else 587]
+    for index, current in enumerate(ports):
+        try:
+            _send(host, current, user, password, message, context)
+            return
+        except smtplib.SMTPAuthenticationError:
+            raise
+        except (smtplib.SMTPServerDisconnected, smtplib.SMTPConnectError, ConnectionError, TimeoutError):
+            if index == len(ports) - 1:
+                raise
+
+
+def _send(host, port, user, password, message, context):
+    if port == 465:
+        with smtplib.SMTP_SSL(host, port, timeout=20, context=context) as server:
+            server.login(user, password)
+            server.send_message(message)
+    else:
+        with smtplib.SMTP(host, port, timeout=20) as server:
+            server.starttls(context=context)
+            server.login(user, password)
+            server.send_message(message)
