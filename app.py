@@ -1,5 +1,6 @@
 """Vérif'Info : interface Streamlit."""
 import json
+from pathlib import Path
 
 import streamlit as st
 
@@ -32,6 +33,14 @@ def go(page, notice=None):
     st.rerun()
 
 
+LOGO = Path(__file__).parent / "logo.png"
+
+
+def show_logo(width=140):
+    if LOGO.exists():
+        st.image(str(LOGO), width=width)
+
+
 def show_notice():
     if state.notice:
         kind, text = state.notice
@@ -40,6 +49,7 @@ def show_notice():
 
 
 def login_page():
+    show_logo()
     st.title("Vérif'Info")
     st.subheader("Connexion")
     show_notice()
@@ -64,6 +74,7 @@ def login_page():
 
 
 def register_page():
+    show_logo()
     st.title("Vérif'Info")
     st.subheader("Créer votre compte")
     show_notice()
@@ -88,6 +99,7 @@ def register_page():
 
 
 def verify_page():
+    show_logo()
     st.title("Vérif'Info")
     st.subheader("Vérifiez votre adresse email")
     show_notice()
@@ -110,6 +122,7 @@ def verify_page():
 def sidebar():
     user_id = state.user["id"]
     with st.sidebar:
+        show_logo(100)
         st.title("Vérif'Info")
         if st.button("Nouvelle conversation", use_container_width=True, type="primary"):
             state.conversation = None
