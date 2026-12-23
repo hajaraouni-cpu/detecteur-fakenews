@@ -1,64 +1,184 @@
+"""Vérif'Info : interface Streamlit."""
+import json
+
 import streamlit as st
-from transformers import pipeline
 
-MODELE = "hajardev26/detecteur-fakenews-fr"
-SEUIL = 0.80
+import auth
+import database as db
+import styles
+import verifier
 
-st.set_page_config(page_title="Vérif’Info", page_icon="🔎")
-
-st.markdown("""
-<style>
-.stApp, [data-testid="stHeader"], [data-testid="stBottomBlockContainer"] {background:#FFFFFF;}
-.stApp p, .stApp li {color:#000000;}
-.stApp h1, .stApp h2 {color:#0B2A5B;}
-[data-testid="stSidebar"] {background:#0B2A5B;}
-[data-testid="stSidebar"] p, [data-testid="stSidebar"] h2 {color:#FFFFFF;}
-[data-testid="stSidebar"] button {background:#87CEEB; border:0;}
-[data-testid="stSidebar"] button p {color:#000000;}
-[data-testid="stChatMessage"] {background:#E3F4FC;}
-[data-testid="stChatInput"] > div {background:#FFFFFF; border:2px solid #87CEEB;}
-[data-testid="stChatInput"] textarea {color:#000000; -webkit-text-fill-color:#000000;}
-</style>
-""", unsafe_allow_html=True)
-
-col1, col2 = st.columns([1, 5])
-col1.image("logo.png", width=90)
-col2.title("Vérif’Info")
-col2.caption("Est-ce fiable ? Collez une information en français.")
-
-with st.sidebar:
-    st.header("À propos")
-    st.write("🟢 Probablement fiable\n\n🔴 Probablement fausse\n\n🟠 Non vérifiée")
-    st.write("Le modèle analyse le style du texte. Vérifiez toujours les sources.")
-    if st.button("Effacer la conversation"):
-        st.session_state.messages = []
+st.set_page_config(page_title="Vérif'Info", layout="centered")
+st.markdown(styles.CSS, unsafe_allow_html=True)
 
 
-@st.cache_resource(show_spinner="Chargement du modèle…")
-def charger():
-    return pipeline("text-classification", model=MODELE, top_k=None)
+@st.cache_resource
+def setup():
+    db.init_db()
 
 
-modele = charger()
-st.session_state.setdefault("messages", [])
+setup()
+state = st.session_state
+state.setdefault("user", None)
+state.setdefault("page", "login")
+state.setdefault("conversation", None)
+state.setdefault("pending_email", "")
+state.setdefault("notice", None)
 
-for role, texte in st.session_state.messages:
-    st.chat_message(role).markdown(texte)
 
-question = st.chat_input("Collez une affirmation ou un article")
-if question:
-    st.chat_message("user").markdown(question)
-    if len(question.split()) < 5:
-        reponse = "Écrivez une phrase complète (au moins 5 mots)."
-    else:
-        sorties = modele([question], truncation=True, max_length=256)[0]
-        faux = {s["label"]: s["score"] for s in sorties}["LABEL_1"]
-        if faux >= SEUIL:
-            verdict = "🔴 **Probablement fausse**"
-        elif faux <= 1 - SEUIL:
-            verdict = "🟢 **Probablement fiable**"
+def go(page, notice=None):
+    state.page = page
+    state.notice = notice
+    st.rerun()
+
+
+def show_notice():
+    if state.notice:
+        kind, text = state.notice
+        (st.success if kind == "ok" else st.error)(text)
+        state.notice = None
+
+
+def login_page():
+    st.title("Vérif'Info")
+    st.subheader("Connexion")
+    show_notice()
+    with st.form("login"):
+        email = st.text_input("Adresse email")
+        password = st.text_input("Mot de passe", type="password")
+        submitted = st.form_submit_button("Se connecter", use_container_width=True)
+    if submitted:
+        user, error = auth.login(email, password)
+        if not user:
+            st.error(error)
+        elif not user["email_verifie"]:
+            state.pending_email = user["email"]
+            ok, text = auth.send_otp(user["email"])
+            go("verify", ("ok" if ok else "error", text))
         else:
-            verdict = "🟠 **Non vérifiée**"
-        reponse = f"{verdict}\n\nScore « fausse » du modèle : {faux:.0%}"
-    st.chat_message("assistant").markdown(reponse)
-    st.session_state.messages += [("user", question), ("assistant", reponse)]
+            state.user = {"id": user["id"], "nom": user["nom_complet"], "email": user["email"]}
+            state.conversation = None
+            st.rerun()
+    if st.button("Créer un compte", use_container_width=True):
+        go("register")
+
+
+def register_page():
+    st.title("Vérif'Info")
+    st.subheader("Créer votre compte")
+    show_notice()
+    with st.form("register"):
+        nom = st.text_input("Nom complet")
+        email = st.text_input("Adresse email")
+        password = st.text_input("Mot de passe", type="password")
+        confirmation = st.text_input("Confirmer le mot de passe", type="password")
+        submitted = st.form_submit_button("Créer mon compte", use_container_width=True)
+    if submitted:
+        ok, text = auth.register(nom, email, password, confirmation)
+        if ok:
+            state.pending_email = email.strip().lower()
+            go("verify", ("ok", text))
+        else:
+            st.error(text)
+            user = db.get_user(email.strip().lower())
+            if user and not user["email_verifie"]:
+                state.pending_email = user["email"]
+    if st.button("Vous avez déjà un compte ? Se connecter", use_container_width=True):
+        go("login")
+
+
+def verify_page():
+    st.title("Vérif'Info")
+    st.subheader("Vérifiez votre adresse email")
+    show_notice()
+    st.write(f"Adresse : {state.pending_email}")
+    with st.form("otp"):
+        code = st.text_input("Code à 6 chiffres", max_chars=6)
+        submitted = st.form_submit_button("Vérifier mon email", use_container_width=True)
+    if submitted:
+        ok, text = auth.verify_otp(state.pending_email, code)
+        if ok:
+            go("login", ("ok", text))
+        st.error(text)
+    if st.button("Renvoyer le code", use_container_width=True):
+        ok, text = auth.send_otp(state.pending_email)
+        go("verify", ("ok" if ok else "error", text))
+    if st.button("Retour à la connexion", use_container_width=True):
+        go("login")
+
+
+def sidebar():
+    user_id = state.user["id"]
+    with st.sidebar:
+        st.title("Vérif'Info")
+        if st.button("Nouvelle conversation", use_container_width=True, type="primary"):
+            state.conversation = None
+            st.rerun()
+        st.subheader("Historique")
+        conversations = db.list_conversations(user_id)
+        for conv in conversations:
+            active = conv["id"] == state.conversation
+            if st.button(conv["titre"], key=f"conv_{conv['id']}", use_container_width=True,
+                         type="primary" if active else "secondary"):
+                state.conversation = conv["id"]
+                st.rerun()
+        current = next((c for c in conversations if c["id"] == state.conversation), None)
+        if current:
+            st.divider()
+            title = st.text_input("Titre de la conversation", current["titre"], key=f"title_{current['id']}")
+            if st.button("Renommer", use_container_width=True) and title.strip():
+                db.rename_conversation(current["id"], user_id, title.strip()[:60])
+                st.rerun()
+            if st.button("Supprimer", use_container_width=True):
+                db.delete_conversation(current["id"], user_id)
+                state.conversation = None
+                st.rerun()
+        st.divider()
+        st.write(state.user["nom"])
+        st.caption(state.user["email"])
+        if st.button("Déconnexion", use_container_width=True):
+            state.clear()
+            st.rerun()
+
+
+def chat_page():
+    user_id = state.user["id"]
+    sidebar()
+    messages = db.list_messages(state.conversation, user_id) if state.conversation else []
+    if not messages:
+        st.title("Vérif'Info")
+        st.write("Écrivez une information à vérifier, dans la langue de votre choix.")
+    history = []
+    for message in messages:
+        if message["role"] == "user":
+            st.markdown(styles.user_message(message["contenu"]), unsafe_allow_html=True)
+            history.append(("user", message["contenu"]))
+        else:
+            data = json.loads(message["contenu"])
+            st.markdown(styles.bot_message(data), unsafe_allow_html=True)
+            history.append(("assistant", data.get("reply") or data.get("opening", "")))
+
+    question = st.chat_input("Demander à Vérif'Info", max_chars=6000)
+    if not question or not question.strip():
+        return
+    st.markdown(styles.user_message(question), unsafe_allow_html=True)
+    try:
+        with st.spinner("Vérification en cours"):
+            result = verifier.verify(question, history)
+    except verifier.VerificationError as error:
+        st.error(str(error))
+        return
+    if not state.conversation:
+        title = " ".join(question.split())
+        title = title[:40] + ("..." if len(title) > 40 else "")
+        state.conversation = db.create_conversation(user_id, title)
+    db.add_message(state.conversation, user_id, "user", question)
+    db.add_message(state.conversation, user_id, "assistant", json.dumps(result, ensure_ascii=False),
+                   result.get("color"), result.get("score"))
+    st.rerun()
+
+
+if state.user:
+    chat_page()
+else:
+    {"login": login_page, "register": register_page, "verify": verify_page}[state.page]()
